@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管理後台 - 數據監控</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <!-- Supabase JS Library -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+
+<body>
+    <div class="container admin-container">
+        <h1>數據監控面板 (Realtime)</h1>
+        <div id="connectionStatus"
+            style="text-align: center; margin-bottom: 1rem; font-size: 0.875rem; color: #6b7280;">
+            正在連接至 Supabase Realtime...
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>數值</th>
+                    <th>狀態</th>
+                    <th>時間</th>
+                </tr>
+            </thead>
+            <tbody id="dataBody">
+                <!-- Data will be inserted here -->
+            </tbody>
+        </table>
+        <div style="margin-top: 1rem; text-align: center;">
+            <a href="/" style="color: var(--primary-color); text-decoration: none; font-size: 0.875rem;">返回輸入頁面</a>
+        </div>
+    </div>
+
+    <script>
+        // These variables are injected by FastAPI Jinja2
+        const SUPABASE_URL = "{{ supabase_url }}";
+        const SUPABASE_ANON_KEY = "{{ supabase_anon_key }}";
+
+        const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const dataBody = document.getElementById('dataBody');
+        const connectionStatus = document.getElementById('connectionStatus');
+
+        // Initial data load
+        async function fetchInitialData() {
+            try {
+                const { data, error } = await supabaseClient
+                    .from('numbers')
+                    .select('*')
+                    .order('created_at', { ascending: false })
+                    .limit(50);
+
+                if (error) throw error;
+
+                data.forEach(item => addRow(item, false));
+                connectionStatus.textContent = '連線正常 - 即時監控中';
+            } catch (error) {
+                console.error('Error fetching data:', error);
+                connectionStatus.textContent = '獲取初始數據失敗';
+            }
+        }
+
+        function addRow(item, isNew = true) {
+            const row = document.createElement('tr');
+            if (isNew) {
+                row.style.backgroundColor = '#fef3c7'; // Highlight new rows temporarily
+                setTimeout(() => row.style.backgroundColor = 'transparent', 2000);
+            }
+
+            const isDanger = item.value >= 55;
+            const statusText = isDanger ? '危險' : '正常';
+            const statusClass = isDanger ? 'badge badge-danger' : 'badge badge-success';
+
+            row.innerHTML = `
+                <td>${item.id}</td>
+                <td class="${isDanger ? 'status-danger' : ''}">${item.value}</td>
+                <td><span class="${statusClass}">${statusText}</span></td>
+                <td style="font-size: 0.875rem; color: #6b7280;">${new Date(item.created_at).toLocaleString()}</td>
+            `;
+
+            if (isNew) {
+                dataBody.prepend(row);
+                // Keep only latest 50
+                if (dataBody.children.length > 50) {
+                    dataBody.removeChild(dataBody.lastChild);
+                }
+            } else {
+                dataBody.appendChild(row);
+            }
+        }
+
+        // Subscribe to changes
+        const channels = supabaseClient.channel('custom-insert-channel')
+            .on(
+                'postgres_changes',
+                { event: 'INSERT', schema: 'public', table: 'numbers' },
+                (payload) => {
+                    console.log('Change received!', payload);
+                    addRow(payload.new, true);
+                }
+            )
+            .subscribe((status) => {
+                console.log('Subscription status:', status);
+                if (status === 'SUBSCRIBED') {
+                    connectionStatus.textContent = '連線正常 - 即時監控中';
+                }
+            });
+
+        fetchInitialData();
+    </script>
+</body>
+
+</html>
